@@ -1,0 +1,89 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Sede {
+  id        Int      @id @default(autoincrement())
+  nombre    String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  jugadores   Jugador[]
+  solicitudes SolicitudUniforme[]
+
+  @@map("sedes")
+}
+
+model Categoria {
+  id        Int      @id @default(autoincrement())
+  nombre    String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  jugadores   Jugador[]
+  solicitudes SolicitudUniforme[]
+
+  @@map("categorias")
+}
+
+model Jugador {
+  id             Int      @id @default(autoincrement())
+  codigoJugador  String   @unique
+  nombreCompleto String
+  numeroCamiseta Int
+  sedeId         Int
+  categoriaId    Int
+  estado         String   @default("activo")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  sede      Sede      @relation(fields: [sedeId], references: [id])
+  categoria Categoria @relation(fields: [categoriaId], references: [id])
+
+  // Regla obligatoria: un mismo numero de camiseta no puede repetirse
+  // dentro de la misma sede y categoria.
+  @@unique([sedeId, categoriaId, numeroCamiseta], name: "sede_categoria_numero_unique")
+  @@map("jugadores")
+}
+
+model SolicitudUniforme {
+  id             Int      @id @default(autoincrement())
+  nombreJugador  String
+  nombreCamiseta String
+  contextoNombre String
+  numeroCamiseta Int
+  sedeId         Int
+  categoriaId    Int
+  tipoUniforme   String
+  talla          String
+  celebracion    String
+  nota           String?
+  estado         String   @default("pendiente")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  sede      Sede      @relation(fields: [sedeId], references: [id])
+  categoria Categoria @relation(fields: [categoriaId], references: [id])
+
+  @@map("solicitudes_uniforme")
+}
+
+model ImportLog {
+  id                  Int      @id @default(autoincrement())
+  archivo             String
+  registrosLeidos     Int
+  registrosImportados Int
+  registrosOmitidos   Int
+  errores             Json?
+  createdAt           DateTime @default(now())
+
+  @@map("import_logs")
+}
