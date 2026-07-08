@@ -9,8 +9,8 @@ uniforme de Quito Highlanders FC, y para registrar ese pedido.
 - **Next.js (App Router)** + **TypeScript**
 - **PostgreSQL** como base de datos confiable
 - **Prisma 7** como ORM (con `@prisma/adapter-pg`, requerido desde Prisma 7)
-- Excel (`data/BD Jugadores.xlsx`) como fuente inicial de datos, importado con
-  un script local — ver [sección 6](#6-importar-jugadores-desde-el-excel)
+- Excel (`data/BD Jugadores.xlsx`) como fuente inicial de datos + **n8n**
+  como capa de automatización opcional — ver [sección 6](#6-importar-jugadores-desde-el-excel)
 
 ## Requisitos previos
 
@@ -120,8 +120,10 @@ Seed de catálogos (sedes/categorías): `npx prisma db seed`.
 ## 6. Importar jugadores desde el Excel
 
 Los jugadores de la base actual del club se cargan en la tabla `jugadores`
-con un script local, apoyado en la misma lógica de validación que usa el
-resto del sistema (`lib/importar-jugadores.ts`).
+por dos caminos, que comparten la misma lógica de validación
+(`lib/importar-jugadores.ts`):
+
+### Opción A: script local
 
 1. Coloca el archivo del club dentro del proyecto, en:
    ```
@@ -139,10 +141,31 @@ resto del sistema (`lib/importar-jugadores.ts`).
    npm run import:jugadores -- "C:\ruta\BD Jugadores.xlsx"
    ```
 
-El script lee la hoja **"Matriz"** con `exceljs` y deja el resultado en la
-tabla `import_logs` (leídos/importados/omitidos + detalle de errores).
+El script lee la hoja **"Matriz"** con `exceljs`.
 
-**Reglas de import:**
+### Opción B: `POST /api/import-jugadores` (para n8n)
+
+n8n lee la hoja desde Google Sheets y manda las filas por HTTP a este
+endpoint — no hace falta tener el `.xlsx` en el servidor. Acepta un array de
+filas, `{ "registros": [...] }`, o una fila individual (esto último cubre el
+caso en que el HTTP Request de n8n se ejecuta una vez por cada item que
+entrega el nodo de Google Sheets, en vez de agregarlos todos primero).
+
+```
+POST /api/import-jugadores
+Content-Type: application/json
+
+{ "CÓDIGO": 3, "NOMBRE COMPLETO": "Jose Perez", "N°": 16,
+  "CATEGORÍA": "Sub-11", "ESTADO": "Activo",
+  "SEDE DE ENTRENAMIENTO PRINCIPAL": "B. Carcelén" }
+```
+
+**Endpoint sin autenticación a propósito** (alcance de la prueba técnica).
+
+Cada corrida (por script o por API) queda registrada en `import_logs`
+(leídos/importados/omitidos + detalle de errores en JSON).
+
+**Reglas de import (ambos caminos):**
 - Sede se normaliza quitando el prefijo `"A. "`, `"B. "`, etc. (`"B. Carcelén"` → `"Carcelén"`).
 - Categoría se normaliza de `"Sub-11"` a `"Sub 11"`.
 - Si sede/categoría no existen todavía, se crean automáticamente (upsert) — el
@@ -151,17 +174,9 @@ tabla `import_logs` (leídos/importados/omitidos + detalle de errores).
   anotado en la celda** (ej. `"1-8"`, `"33-19"`) se omiten y quedan registradas
   en `import_logs`, no se registran como jugador.
 - `jugador.upsert` por `codigoJugador`: correr el import varias veces no duplica datos.
-- Si dos filas del Excel apuntan a la misma sede+categoría+número, la
-  segunda se omite con el motivo "duplicado en la fuente" (el índice único
-  de Postgres es quien realmente lo detecta).
-
-> Se consideró automatizar esta carga con n8n (leyendo directo desde Google
-> Sheets), y se llegó a tener funcionando — el código sigue siendo
-> reutilizable (`lib/importar-jugadores.ts`) para exponerlo de nuevo como
-> endpoint si hace falta. Se dejó fuera de la versión final porque agregaba
-> una dependencia de infraestructura (Docker, red, credenciales de Google)
-> desproporcionada para el alcance de esta prueba; el script local resuelve
-> lo mismo con menos piezas en movimiento.
+- Si dos filas apuntan a la misma sede+categoría+número, la segunda se omite
+  con el motivo "duplicado en la fuente" (el índice único de Postgres es
+  quien realmente lo detecta).
 
 ## 7. Ver jugadores registrados
 
@@ -186,11 +201,12 @@ app/
     validar-numero/route.ts   -> GET disponibilidad de un numero puntual
     numeros-disponibles/route.ts -> GET ocupados + sugeridos por sede/categoria
     solicitud-uniforme/route.ts  -> POST crea la solicitud (con re-validacion)
+    import-jugadores/route.ts    -> POST recibe filas (de n8n) e importa jugadores
   generated/prisma/           -> Prisma Client generado (no se edita a mano)
 lib/
   prisma.ts                   -> instancia de PrismaClient (driver adapter pg)
   uniforme.ts                 -> reglas compartidas de disponibilidad de numero
-  importar-jugadores.ts       -> logica de import compartida, la usa el script de scripts/
+  importar-jugadores.ts       -> logica de import compartida (script CLI + endpoint de n8n)
 prisma/
   schema.prisma
   seed.ts                     -> siembra sedes y categorias
@@ -220,6 +236,12 @@ de expresar la restricción única (`@@unique`) sin escribir SQL a mano.
 necesitar un servidor aparte para algo de este tamaño — ideal para el
 alcance de la prueba, sin sacrificar que cada endpoint sea una pieza
 independiente y testeable.
+
+**n8n** se usa como capa de automatización *complementaria* y opcional, no
+como base de datos ni reemplazo de la validación: lee el Excel desde Google
+Sheets y llama a `/api/import-jugadores` para sincronizarlo hacia Postgres.
+La validación de negocio (disponibilidad, unicidad) vive siempre en la API
+y en la base de datos, nunca en el workflow de n8n.
 
 ## Próximos pasos
 
